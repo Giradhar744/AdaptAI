@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 
 export interface DisabilityInfo {
   code: string;
@@ -87,8 +87,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const skipNextProfileFetch = useRef(false);
+
   useEffect(() => {
     if (token) {
+      if (skipNextProfileFetch.current) {
+        skipNextProfileFetch.current = false;
+        return;
+      }
       fetchProfile(token);
     } else {
       setIsLoading(false);
@@ -117,6 +123,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem(USER_KEY, JSON.stringify(data.user));
       setUser(data.user);
       setIsLoading(false);
+      skipNextProfileFetch.current = true;
     }
     setToken(accessToken);
   };
@@ -143,6 +150,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem(USER_KEY, JSON.stringify(data.user));
       setUser(data.user);
       setIsLoading(false);
+      skipNextProfileFetch.current = true;
     }
     setToken(accessToken);
   };

@@ -32,85 +32,6 @@ class ContentGenService:
             session, topic_id, teacher_user
         )
 
-        # Invoke Content Generation Agent through MCP router
-        agent_responses = await MCPRouter.route(
-            ctx,
-            decision,
-            payload={
-                "topic_title": topic.title,
-                "content_text": topic.content_text,
-                "subject": course.subject,
-                "num_questions": settings.DPP_DEFAULT_QUESTIONS,
-            },
-        )
-
-        questions_data: List[dict] = []
-        for r in agent_responses:
-            if r.agent_name == "content_generation" and r.status == "success":
-                questions_data = r.data.get("questions", [])
-                break
-
-        if not questions_data:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Content Generation Agent failed to generate questions.",
-            )
-
-        # Check if DPP already exists for this topic; reuse or create new
-        existing_res = await session.execute(select(DPP).where(DPP.topic_id == topic_id))
-        dpp = existing_res.scalar_one_or_none()
-        if not dpp:
-            dpp = DPP(topic_id=topic_id, generated_by="llm", status="published")
-            session.add(dpp)
-            await session.flush()
-        else:
-            # Delete previous questions if regenerating
-            del_stmt = select(Question).where(
-                and_(Question.parent_id == dpp.id, Question.parent_type == "dpp")
-            )
-            old_qs = (await session.execute(del_stmt)).scalars().all()
-            for oq in old_qs:
-                await session.delete(oq)
-
-        created_questions: List[QuestionSchema] = []
-        for q_data in questions_data:
-            q_row = Question(
-                parent_type="dpp",
-                parent_id=dpp.id,
-                prompt=q_data["prompt"],
-                question_type=q_data.get("question_type", "mcq"),
-                options=q_data["options"],
-                correct_answer=q_data["correct_answer"],
-                explanation=q_data.get("explanation"),
-                difficulty=q_data.get("difficulty", "medium"),
-            )
-            session.add(q_row)
-            await session.flush()
-
-            created_questions.append(
-                QuestionSchema(
-                    id=q_row.id,
-                    prompt=q_row.prompt,
-                    question_type=q_row.question_type,
-                    options=[QuestionOption(**opt) for opt in q_row.options],
-                    correct_answer=CorrectAnswer(**q_row.correct_answer),
-                    explanation=q_row.explanation,
-                    difficulty=q_row.difficulty,
-                )
-            )
-
-        await session.commit()
-
-        return DPPResponse(
-            id=dpp.id,
-            topic_id=dpp.topic_id,
-            lecture_id=dpp.lecture_id,
-            generated_by=dpp.generated_by,
-            status=dpp.status,
-            questions_count=len(created_questions),
-            questions=created_questions,
-        )
-
     @staticmethod
     async def generate_lecture_dpp(
         session: AsyncSession,
@@ -240,7 +161,7 @@ class ContentGenService:
 
         return DPPResponse(
             id=dpp.id,
-            topic_id=dpp.topic_id,
+            topic_id=None,
             lecture_id=dpp.lecture_id,
             generated_by=dpp.generated_by,
             status=dpp.status,
@@ -262,7 +183,8 @@ class ContentGenService:
 
         return DPPResponse(
             id=dpp.id,
-            topic_id=dpp.topic_id or "",
+            topic_id=None,
+            lecture_id=dpp.lecture_id,
             generated_by=dpp.generated_by,
             status=dpp.status,
             questions_count=len(dpp.questions),
@@ -284,7 +206,7 @@ class ContentGenService:
     async def get_topic_dpp(session: AsyncSession, topic_id: str) -> DPPResponse:
         res = await session.execute(
             select(DPP)
-            .where(DPP.topic_id == topic_id)
+            .where((DPP.lecture_id == topic_id) | (DPP.id == topic_id))
             .options(selectinload(DPP.questions))
         )
         dpp = res.scalar_one_or_none()
@@ -293,7 +215,8 @@ class ContentGenService:
 
         return DPPResponse(
             id=dpp.id,
-            topic_id=dpp.topic_id,
+            topic_id=None,
+            lecture_id=dpp.lecture_id,
             generated_by=dpp.generated_by,
             status=dpp.status,
             questions_count=len(dpp.questions),
@@ -343,7 +266,8 @@ class ContentGenService:
 
         return DPPResponse(
             id=dpp.id,
-            topic_id=dpp.topic_id,
+            topic_id=None,
+            lecture_id=dpp.lecture_id,
             generated_by=dpp.generated_by,
             status=dpp.status,
             questions_count=len(dpp.questions),

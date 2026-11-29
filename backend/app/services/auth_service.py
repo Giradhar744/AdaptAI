@@ -1,3 +1,4 @@
+import uuid
 from typing import Optional
 from sqlalchemy import select, and_
 from sqlalchemy.orm import selectinload, joinedload
@@ -15,22 +16,26 @@ class AuthService:
     @staticmethod
     async def register(session: AsyncSession, req: UserRegisterRequest) -> TokenResponse:
         # Check if email is already registered
-        existing = await session.execute(select(User).where(User.email == req.email))
+        existing = await session.execute(select(User.id).where(User.email == req.email))
         if existing.scalar_one_or_none():
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="A user with this email address already exists.",
             )
 
+        user_id = str(uuid.uuid4())
         hashed_pw = hash_password(req.password)
-        user = User(email=req.email, password_hash=hashed_pw, role=req.role)
+        user = User(id=user_id, email=req.email, password_hash=hashed_pw, role=req.role)
         session.add(user)
-        await session.flush()
 
         display_name = req.display_name
+        teacher_id = None
+        student_id = None
+        age = None
 
         if req.role == "teacher":
-            teacher = Teacher(user_id=user.id, display_name=display_name)
+            teacher_id = str(uuid.uuid4())
+            teacher = Teacher(id=teacher_id, user_id=user_id, display_name=display_name)
             session.add(teacher)
 
         elif req.role == "student":
@@ -40,28 +45,40 @@ class AuthService:
                     detail="Age is required for student registration.",
                 )
 
-            # Student learning batch is NOT assigned by chronological age.
-            # Batches (Batch Alpha, Batch Beta, Batch Gamma) are earned strictly through enrollment test performance.
+            student_id = str(uuid.uuid4())
+            age = req.age
             student = Student(
-                user_id=user.id,
+                id=student_id,
+                user_id=user_id,
                 parent_user_id=req.parent_user_id,
                 display_name=display_name,
                 age=req.age,
                 age_band_id=None,
             )
             session.add(student)
-            await session.flush()
 
+        # Single batch commit saves multiple round-trips over cloud connection
         await session.commit()
 
-        token = create_access_token(subject=user.id, role=user.role)
-        profile = await AuthService.get_user_profile(session, user.id)
+        token = create_access_token(subject=user_id, role=user.role)
+        profile = UserProfileResponse(
+            id=user_id,
+            email=user.email,
+            role=user.role,
+            display_name=display_name,
+            is_active=True,
+            teacher_id=teacher_id,
+            student_id=student_id,
+            age=age,
+            age_band=None,
+            disabilities=[],
+        )
         return TokenResponse(
             access_token=token,
             token_type="bearer",
             role=user.role,
-            user_id=user.id,
-            display_name=profile.display_name,
+            user_id=user_id,
+            display_name=display_name,
             user=profile,
         )
 
